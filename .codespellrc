@@ -1,3 +1,5 @@
 [codespell]
 # ot: operational technology; thur: weekday key; earch: "{Open,Elastics}earch" brace pattern; tabel: JS tabEl variable; unparseable: accepted spelling
 ignore-words-list = ot,thur,earch,tabel,unparseable
+# CHANGELOG.md is generated from commit subjects; "Inital migrations" (2a71fe6) is in history for good
+ignore-regex = ^- Inital migrations

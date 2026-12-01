@@ -18,6 +18,7 @@ class FakeClient:
 
     def bulk_push_docs(self, index, docs):
         self.pushed.append((index, list(docs)))
+        return True  # DataStore.bulk_push_docs reports success as a bool
 
 
 @pytest.fixture
@@ -52,6 +53,12 @@ def test_push_without_overwrite_only_pushes(client):
     query_api.push(client, "idx", DOCS, overwrite_old=False)
     assert client.deleted == []
     assert client.pushed == [("idx", DOCS)]
+
+
+def test_push_raises_when_bulk_push_fails(client):
+    client.bulk_push_docs = lambda index, docs: False
+    with pytest.raises(RuntimeError, match="bulk push to index 'idx' failed"):
+        query_api.push(client, "idx", DOCS, overwrite_old=False)
 
 
 def test_push_empty_list_does_not_delete(client):
