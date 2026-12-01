@@ -1,6 +1,27 @@
 """Forms accessible to the whole project."""
 
+from urllib.parse import urlsplit
+
 from django import forms
+from django.core.exceptions import ValidationError
+
+
+def validate_host_url(value):
+    """An http(s) URL with a host. Unlike URLValidator, a single-label host such
+    as a compose service name (http://elasticsearch:9200) is accepted."""
+    try:
+        parts = urlsplit(value)
+        port_ok = parts.port is None or parts.port > 0
+    except ValueError:  # a port that is not a number
+        port_ok = False
+    if not (port_ok and parts.scheme in ("http", "https") and parts.hostname) or " " in value:
+        raise ValidationError("Enter a valid URL.", code="invalid")
+
+
+class HostURLField(forms.URLField):
+    """URLField that validates with validate_host_url."""
+
+    default_validators = [validate_host_url]
 
 
 class DataStoreForm(forms.Form):
@@ -8,7 +29,7 @@ class DataStoreForm(forms.Form):
         ("elasticsearch", "Elasticsearch"),
         ("opensearch", "OpenSearch"),
     )
-    datastore_host = forms.URLField(
+    datastore_host = HostURLField(
         required=True, widget=forms.TextInput(attrs={"class": "form-control"})
     )
     datastore_type = forms.ChoiceField(
