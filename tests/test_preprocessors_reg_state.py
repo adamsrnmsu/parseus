@@ -136,15 +136,19 @@ def test_name_map_function_renames_columns():
     ]
 
 
-def test_expiration_with_default_names_never_fires():
-    # Expiry is tracked per (src, dst, addr) but compared against renamed
-    # columns, so with the default name map nothing ever expires.
+def test_expiration_with_default_names_blanks_stale_registers_in_time_order():
+    # Expiry is tracked per (src, dst, addr) and checked against the renamed
+    # columns, so it works with the default name map. r1 expires at 5 and r2
+    # at 6, before r2's new value at 10; r2 expires again at 15.
     ops = [op(0, "r1", 1), op(1, "r2", 2), op(10, "r2", 3), op(20, "r1", 4)]
     assert states(reg_ops_to_reg_state(ops, value_expiration_sec=5)) == [
         (0, {R1: 1.0}),
         (1, {R1: 1.0, R2: 2.0}),
-        (10, {R1: 1.0, R2: 3.0}),
-        (20, {R1: 4.0, R2: 3.0}),
+        (5, {R1: None, R2: 2.0}),
+        (6, {R1: None, R2: None}),
+        (10, {R1: None, R2: 3.0}),
+        (15, {R1: None, R2: None}),
+        (20, {R1: 4.0, R2: None}),
     ]
 
 

@@ -134,16 +134,6 @@ def _apply_pre_filters(column_pre_filter, columns):
     return sorted(set.intersection(*matching))
 
 
-def _dedupe_by_timestamp(documents):
-    """Drop a document whose timestamp equals the next document's."""
-    kept = [
-        doc
-        for doc, next_doc in zip(documents, documents[1:])
-        if doc["@timestamp"] != next_doc["@timestamp"]
-    ]
-    return kept + documents[-1:]
-
-
 class _RegStateBuilder:
     """Folds register operations into a stream of state documents."""
 
@@ -185,20 +175,27 @@ class _RegStateBuilder:
         return dict(self.current_state, **{"@timestamp": make_zulu_time(timestamp)})
 
     def _expire(self):
-        """Blank out stale registers, returning the documents that say so."""
-        expired = {
-            k: v
-            for k, v in self.reg_last_updated.items()
-            if self.current_state.get(k) is not None
-            and (self.parsed_time - v).total_seconds() > self.expiration_sec
-        }
+        """Blank registers that expired before this doc, in expiry-time order.
+
+        Each expiry is an event: flush the pending state, move the state clock
+        to the expiry time, then blank the register, so output timestamps never
+        go backwards. reg_last_updated is keyed by raw (src, dst, addr) columns,
+        current_state by name-mapped ones.
+        """
+        window = timedelta(seconds=self.expiration_sec)
+        pending = sorted(
+            (updated + window, register)
+            for register, updated in self.reg_last_updated.items()
+            if self.current_state.get(self.name_map(register)) is not None
+            and updated + window < self.parsed_time
+        )
         documents = []
-        for register, reg_update in sorted(expired.items(), key=lambda x: x[1]):
+        for expires_at, register in pending:
+            if expires_at > self.last_time_updated:
+                documents.append(self._state_doc(self.last_time_updated))
+                self.last_time_updated = expires_at
             self.current_state[self.name_map(register)] = None
-            documents.append(
-                self._state_doc(reg_update + timedelta(seconds=self.expiration_sec))
-            )
-        return _dedupe_by_timestamp(documents) if documents else []
+        return documents
 
     def _refresh_device(self, original_col):
         """A device answered on a protocol: none of its registers have expired."""
@@ -208,7 +205,7 @@ class _RegStateBuilder:
 
     def _apply_change(self):
         """Apply a changed value, returning documents emitted by the change."""
-        emitted = self._expire() if self.expiration_sec is not None else []
+        emitted = []
         if self.parsed_time > self.last_time_updated:
             # the time has moved forward - emit the old state
             emitted.append(self._state_doc(self.last_time_updated))
@@ -231,10 +228,11 @@ class _RegStateBuilder:
         if self.initial_state is not None:
             self._load_initial_state()
 
-        emitted = []
+        # expirations come first, even when this doc changes nothing
+        emitted = self._expire() if self.expiration_sec is not None else []
         col = self.name_map(original_col)
         if self.current_state.get(col) != float(value):
-            emitted = self._apply_change()
+            emitted += self._apply_change()
             self.current_state[col] = float(value)
         self.reg_last_updated[original_col] = self.parsed_time
         if doc[ADDRESS] == "PRESENT" and self.expiration_sec is not None:
